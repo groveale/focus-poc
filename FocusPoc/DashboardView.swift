@@ -3,6 +3,8 @@ import FamilyControls
 
 struct DashboardView: View {
     @StateObject private var manager = ScreenTimeManager.shared
+    @StateObject private var apiManager = APIManager.shared
+    @EnvironmentObject var authService: AuthenticationService
     
     @State private var selectedMinutes = 15
     @State private var showingSessionSheet = false
@@ -14,6 +16,11 @@ struct DashboardView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 24) {
+                    // Authentication status banner
+                    if authService.isAuthenticated {
+                        authStatusBanner
+                    }
+                    
                     // Active session card (if any)
                     if !manager.activeSessions.isEmpty {
                         activeSessionCard
@@ -24,6 +31,12 @@ struct DashboardView: View {
                     // Stats section
                     statsSection
                     
+                    // Token Viewer (for POC validation)
+                    tokenViewerSection
+                    
+                    // API Test Cards
+                    apiTestSection
+                    
                     Spacer(minLength: 20)
                 }
                 .padding()
@@ -31,8 +44,16 @@ struct DashboardView: View {
             .navigationTitle("Dashboard")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button(action: { showingAuth = true }) {
-                        Text("Sign In")
+                    if authService.isAuthenticated {
+                        Button(action: {
+                            authService.signOut()
+                        }) {
+                            Text("Sign Out")
+                        }
+                    } else {
+                        Button(action: { showingAuth = true }) {
+                            Text("Sign In")
+                        }
                     }
                 }
             }
@@ -42,13 +63,40 @@ struct DashboardView: View {
             .sheet(isPresented: $showingSessionSheet) {
                 NavigationStack { FocusSessionView() }
             }
-
-            .onChange(of: manager.isSessionActive) { active in
+            .sheet(isPresented: $showingAuth) {
+                EmailAuthView()
+            }
+            .onChange(of: manager.isSessionActive) { _, active in
                 if active {
                     showingSessionSheet = true
                 }
             }
         }
+    }
+    
+    // MARK: - Auth Status Banner
+    private var authStatusBanner: some View {
+        HStack {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+            
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Signed in")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                
+                if let user = authService.currentUser {
+                    Text(user)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            
+            Spacer()
+        }
+        .padding()
+        .background(Color.green.opacity(0.1))
+        .cornerRadius(12)
     }
     
     // MARK: - Active Session Card
@@ -197,6 +245,194 @@ struct DashboardView: View {
         }
     }
     
+    // MARK: - Token Viewer Section
+    private var tokenViewerSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "key.fill")
+                    .foregroundStyle(.purple)
+                    .font(.title3)
+                
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Access Token Viewer")
+                        .font(.subheadline)
+                        .fontWeight(.semibold)
+                    
+                    Text("View current authentication token")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                
+                Spacer()
+            }
+            
+            Button(action: {
+                Task { await apiManager.getAccessToken() }
+            }) {
+                HStack {
+                    Image(systemName: "arrow.clockwise")
+                    Text("Refresh Token")
+                        .fontWeight(.semibold)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .background(Color.purple)
+                .foregroundStyle(.white)
+                .cornerRadius(8)
+            }
+            
+            ScrollView {
+                Text(apiManager.currentAccessToken)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(Color(UIColor.tertiarySystemBackground))
+                    .cornerRadius(6)
+                    .textSelection(.enabled)
+            }
+            .frame(maxHeight: 120)
+            
+            if apiManager.currentAccessToken != "Not signed in" && 
+               apiManager.currentAccessToken != "Error: MSAL not initialized" &&
+               !apiManager.currentAccessToken.contains("Error:") {
+                Button(action: {
+                    UIPasteboard.general.string = apiManager.currentAccessToken
+                }) {
+                    HStack {
+                        Image(systemName: "doc.on.doc")
+                        Text("Copy to Clipboard")
+                            .font(.caption)
+                    }
+                    .foregroundStyle(.purple)
+                }
+            }
+        }
+        .padding()
+        .background(Color(UIColor.secondarySystemBackground))
+        .cornerRadius(12)
+    }
+    
+    // MARK: - API Test Section
+    private var apiTestSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("API Tests")
+                .font(.headline)
+            
+            // API call without token
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Image(systemName: "network")
+                        .foregroundStyle(.orange)
+                        .font(.title3)
+                    
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Unauthenticated API Call")
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                        
+                        Text("Call without Bearer token")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    
+                    Spacer()
+                }
+                
+                Button(action: {
+                    Task { await apiManager.callAPIWithoutToken() }
+                }) {
+                    HStack {
+                        if apiManager.isLoadingUnauthenticated {
+                            ProgressView()
+                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                        } else {
+                            Image(systemName: "play.fill")
+                            Text("Call API")
+                                .fontWeight(.semibold)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(Color.orange)
+                    .foregroundStyle(.white)
+                    .cornerRadius(8)
+                }
+                .disabled(apiManager.isLoadingUnauthenticated)
+                
+                ScrollView {
+                    Text(apiManager.unauthenticatedResponse)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(Color(UIColor.tertiarySystemBackground))
+                        .cornerRadius(6)
+                }
+                .frame(maxHeight: 100)
+            }
+            .padding()
+            .background(Color(UIColor.secondarySystemBackground))
+            .cornerRadius(12)
+            
+            // API call with token
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Image(systemName: "lock.shield")
+                        .foregroundStyle(.green)
+                        .font(.title3)
+                    
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Authenticated API Call")
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                        
+                        Text("Call with Bearer token")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    
+                    Spacer()
+                }
+                
+                Button(action: {
+                    Task { await apiManager.callAPIWithToken() }
+                }) {
+                    HStack {
+                        if apiManager.isLoadingAuthenticated {
+                            ProgressView()
+                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                        } else {
+                            Image(systemName: "play.fill")
+                            Text("Call API")
+                                .fontWeight(.semibold)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(Color.green)
+                    .foregroundStyle(.white)
+                    .cornerRadius(8)
+                }
+                .disabled(apiManager.isLoadingAuthenticated)
+                
+                ScrollView {
+                    Text(apiManager.authenticatedResponse)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(Color(UIColor.tertiarySystemBackground))
+                        .cornerRadius(6)
+                }
+                .frame(maxHeight: 100)
+            }
+            .padding()
+            .background(Color(UIColor.secondarySystemBackground))
+            .cornerRadius(12)
+        }
+    }
+    
     // MARK: - Helpers
     private func formattedTime(_ seconds: Int) -> String {
         let mins = seconds / 60
@@ -251,4 +487,5 @@ struct StatCard: View {
 
 #Preview {
     DashboardView()
+        .environmentObject(AuthenticationService.shared)
 }
